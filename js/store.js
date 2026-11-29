@@ -1,5 +1,9 @@
-// Dados guardados neste aparelho (localStorage), com cópia em arquivo e, se ligada, sincronização (nuvem.js).
+// Dados guardados neste aparelho, com cópia em arquivo e, se ligada, sincronização (nuvem.js).
+// A guarda principal é o IndexedDB (cabe muito); o localStorage fica como segunda cópia, quando couber.
+// Cada gravação leva a hora (salvoEm): ao abrir, vale a cópia mais nova das duas.
+import * as B from './banco.js';
 const CHAVE = 'meu-painel:v1';
+const CHAVE_HORA = 'meu-painel:salvoEm';
 const VERSAO = 1;
 
 export const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -105,16 +109,19 @@ let estado = null;
 let aoMudar = () => {};
 export function observar(fn) { aoMudar = fn; }
 
-export function carregar() {
+export async function carregar() {
+  let doBanco = null;
+  try { doBanco = await B.ler('estado'); } catch { doBanco = null; }
+  let doLocal = null;
   try {
     const bruto = localStorage.getItem(CHAVE);
-    const lido = bruto ? JSON.parse(bruto) : null;
-    estado = lido ? completar(lido) : inicial();
-    // Dados de uma versão anterior: grava já com o que foi acrescentado (ex.: projetos).
-    if (lido && !Array.isArray(lido.projetos)) localStorage.setItem(CHAVE, JSON.stringify(estado));
-  } catch {
-    estado = inicial();
-  }
+    if (bruto) doLocal = { salvoEm: Number(localStorage.getItem(CHAVE_HORA)) || 0, dados: JSON.parse(bruto) };
+  } catch { doLocal = null; }
+  const escolhido = doBanco && doBanco.dados && (!doLocal || (doBanco.salvoEm || 0) >= doLocal.salvoEm) ? doBanco : doLocal;
+  const lido = escolhido ? escolhido.dados : null;
+  estado = lido ? completar(lido) : inicial();
+  // Primeira vez com a guarda nova (ou dados de uma versão anterior): grava já.
+  if (lido && (!doBanco || !Array.isArray(lido.projetos))) salvar({ calado: true });
   // Pede ao navegador para não apagar os dados sozinho.
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   return estado;
@@ -122,17 +129,30 @@ export function carregar() {
 export const get = () => estado;
 
 let falhou = false;
-export function salvar() {
-  try {
-    localStorage.setItem(CHAVE, JSON.stringify(estado));
-    falhou = false;
-  } catch {
-    falhou = true;
-  }
-  aoMudar(falhou);
+let fila = Promise.resolve();
+// Grava a foto atual nas duas guardas. Devolve true se ficou guardado em pelo menos uma.
+function gravarAgora() {
+  const salvoEm = Date.now();
+  const texto = JSON.stringify(estado);
+  let noLocal = false;
+  try { localStorage.setItem(CHAVE, texto); localStorage.setItem(CHAVE_HORA, String(salvoEm)); noLocal = true; } catch { /* não coube: o IndexedDB guarda */ }
+  const dados = JSON.parse(texto);
+  fila = fila.then(() => B.gravar('estado', { salvoEm, dados })).then(() => true, () => false).then((noBanco) => {
+    falhou = !noBanco && !noLocal;
+    return !falhou;
+  });
+  return fila;
+}
+export function salvar({ calado = false } = {}) {
+  const pronto = gravarAgora();
+  if (calado) return pronto;
+  pronto.then((ok) => aoMudar(!ok));
   aoSalvar();
+  return pronto;
 }
 export const salvouComErro = () => falhou;
+// Espera as gravações em andamento; true se a última ficou guardada no aparelho.
+export const salvoNoAparelho = () => fila.then(() => !falhou);
 // Avisado a cada mudança (a sincronização usa para mandar para a nuvem).
 let aoSalvar = () => {};
 export function depoisDeSalvar(fn) { aoSalvar = fn; }
@@ -141,7 +161,7 @@ export function depoisDeSalvar(fn) { aoSalvar = fn; }
 export function aplicarDaNuvem(dados) {
   estado = completar(dados);
   anterior = null;
-  try { localStorage.setItem(CHAVE, JSON.stringify(estado)); falhou = false; } catch { falhou = true; }
+  return gravarAgora();
 }
 
 // Altera o estado e salva. Guarda a versão anterior para o "Desfazer".

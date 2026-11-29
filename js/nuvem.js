@@ -3,6 +3,7 @@
 // Só a dona da conta lê e grava a própria linha (regra RLS no Supabase).
 import { NUVEM } from './nuvem-config.js';
 import { juntar, SEM } from './juntar.js';
+import * as B from './banco.js';
 
 const CH_SESSAO = 'meu-painel:sessao';
 const CH_BASE = 'meu-painel:base';
@@ -19,7 +20,7 @@ export const email = () => (sessao && sessao.email) || '';
 // Situação, para mostrar na tela.
 export const estado = { situacao: 'parada', ultima: '', erro: '' };
 
-let ganchos = { pegar: () => null, aplicar: () => {}, mudou: () => {} };
+let ganchos = { pegar: () => null, aplicar: () => {}, mudou: () => {}, salvo: async () => true };
 export function ligar(g) { ganchos = { ...ganchos, ...g }; }
 
 async function pedir(caminho, { metodo = 'GET', corpo, token, extra = {} } = {}) {
@@ -78,37 +79,20 @@ async function token() {
 
 // A "base" (como os dados estavam na última vez que este aparelho e a nuvem combinaram) fica no IndexedDB:
 // o localStorage tem só uns 5 MB e, com as capas dos livros, a cópia não cabia mais. Sem base, o que era apagado voltava.
-function abrirBanco() {
-  return new Promise((ok, erro) => {
-    const r = indexedDB.open('meu-painel', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => erro(r.error);
-  });
-}
-async function banco(modo, fn) {
-  const db = await abrirBanco();
-  return new Promise((ok, erro) => {
-    const tx = db.transaction('kv', modo);
-    const req = fn(tx.objectStore('kv'));
-    tx.oncomplete = () => { db.close(); ok(req && req.result); };
-    tx.onerror = () => { db.close(); erro(tx.error); };
-  });
-}
 async function lerBase() {
   try {
-    const b = await banco('readonly', (st) => st.get('base'));
+    const b = await B.ler('base');
     if (b && b.dados) return b;
   } catch { /* sem IndexedDB: tenta o jeito antigo */ }
   try { const b = JSON.parse(localStorage.getItem(CH_BASE) || 'null'); return b && b.dados ? b : null; } catch { return null; }
 }
 async function gravarBase(dados, versao) {
-  try { await banco('readwrite', (st) => st.put({ versao, dados }, 'base')); localStorage.removeItem(CH_BASE); return; } catch { /* segue */ }
+  try { await B.gravar('base', { versao, dados }); localStorage.removeItem(CH_BASE); return; } catch { /* segue */ }
   try { localStorage.setItem(CH_BASE, JSON.stringify({ versao, dados })); } catch { localStorage.removeItem(CH_BASE); }
 }
 async function apagarBase() {
   localStorage.removeItem(CH_BASE);
-  try { await banco('readwrite', (st) => st.delete('base')); } catch { /* segue */ }
+  try { await B.apagar('base'); } catch { /* segue */ }
 }
 
 // Aparelho novo, sem nada anotado: fica com os dados da nuvem.
@@ -131,7 +115,7 @@ export async function sincronizar() {
     const base = await lerBase();
     if (!nuvem) {
       await pedir('/rest/v1/painel', { metodo: 'POST', token: tk, corpo: { dados: local, versao: 1 }, extra: { Prefer: 'return=minimal' } });
-      await gravarBase(local, 1);
+      if (await ganchos.salvo()) await gravarBase(local, 1);
     } else {
       let resultado;
       if (!base) {
@@ -143,16 +127,19 @@ export async function sincronizar() {
       else resultado = juntar(base.dados, local, nuvem.dados);
       // Se ela mexeu em algo enquanto a internet respondia, começa de novo para não perder.
       if (JSON.stringify(ganchos.pegar()) !== fotoLocal) { deNovo = true; return; }
-      if (!igual(resultado, local)) ganchos.aplicar(resultado);
+      if (!igual(resultado, local)) await ganchos.aplicar(resultado);
       const final = ganchos.pegar();
+      // Só marca "combinado com a nuvem" se o aparelho guardou mesmo estes dados.
+      // (Se não guardou e o app fechar, ao abrir a cópia velha não pode parecer mudança nova e apagar o que está na nuvem.)
+      const guardou = await ganchos.salvo();
       if (!igual(final, nuvem.dados)) {
         const r = await pedir(`/rest/v1/painel?versao=eq.${nuvem.versao}`, {
           metodo: 'PATCH', token: tk, corpo: { dados: final, versao: nuvem.versao + 1, atualizado_em: new Date().toISOString() },
           extra: { Prefer: 'return=representation' },
         });
         if (!r || !r.length) { deNovo = true; return; } // o outro aparelho gravou antes: junta de novo
-        await gravarBase(final, nuvem.versao + 1);
-      } else await gravarBase(final, nuvem.versao);
+        if (guardou) await gravarBase(final, nuvem.versao + 1);
+      } else if (guardou) await gravarBase(final, nuvem.versao);
     }
     estado.situacao = 'ok';
     estado.ultima = new Date().toISOString();
@@ -225,4 +212,39 @@ export async function apagarImagem(caminho) {
   if (!sessao) return;
   const tk = await token();
   await fetch(`${base()}/imagens/${caminho}`, { method: 'DELETE', headers: { apikey: NUVEM.chave, Authorization: `Bearer ${tk}` } }).catch(() => {});
+}
+
+// ---------- Cópias de segurança diárias (espaço "copias", uma pasta por conta e por aparelho) ----------
+// Ficam separadas da sincronização: nada do que a sincronização faz mexe nelas.
+export const pastaConta = () => (sessao ? uid() : '');
+export async function enviarCopia(caminho, blob, tipo) {
+  const tk = await token();
+  const res = await fetch(`${base()}/copias/${uid()}/${caminho}`, { method: 'POST', headers: { apikey: NUVEM.chave, Authorization: `Bearer ${tk}`, 'Content-Type': tipo, 'x-upsert': 'true' }, body: blob });
+  if (!res.ok) throw new Error(`Não consegui guardar a cópia na nuvem (erro ${res.status}).`);
+}
+async function listar(prefixo) {
+  const tk = await token();
+  return (await pedir('/storage/v1/object/list/copias', { metodo: 'POST', token: tk, corpo: { prefix: prefixo, limit: 1000, offset: 0, sortBy: { column: 'name', order: 'desc' } } })) || [];
+}
+// Todas as cópias da conta: [{ caminho, aparelho, arquivo, atualizado }]
+export async function listarCopias() {
+  if (!configurada() || !sessao) return [];
+  const raiz = `${uid()}/`;
+  const pastas = (await listar(raiz)).filter((x) => !x.id).map((x) => x.name);
+  const todas = [];
+  for (const p of pastas) {
+    (await listar(`${raiz}${p}/`)).filter((x) => x.id).forEach((x) => todas.push({ caminho: `${p}/${x.name}`, aparelho: p, arquivo: x.name, atualizado: x.updated_at || x.created_at }));
+  }
+  return todas;
+}
+export async function baixarCopia(caminho) {
+  const tk = await token();
+  const res = await fetch(`${base()}/authenticated/copias/${uid()}/${caminho}`, { headers: { apikey: NUVEM.chave, Authorization: `Bearer ${tk}` } });
+  if (!res.ok) throw new Error(`Não consegui baixar a cópia (erro ${res.status}).`);
+  return res.blob();
+}
+export async function apagarCopias(caminhos) {
+  if (!caminhos.length) return;
+  const tk = await token();
+  await pedir('/storage/v1/object/copias', { metodo: 'DELETE', token: tk, corpo: { prefixes: caminhos.map((c) => `${uid()}/${c}`) } });
 }

@@ -514,3 +514,11 @@ img.sem-imagem { min-height: 60px; }
 
 /* Hoje: só 3 tarefas por vez */
 .mais-hoje { margin-top: 8px; font-size: 13px; }
+
+/* Botão Salvar no menu e lista de cópias */
+.menu-salvar { margin-top: auto; display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--borda); background: none; font: inherit; font-weight: 500; color: var(--texto-2); cursor: pointer; text-align: left; }
+.menu-salvar:hover { background: var(--fundo-2); color: var(--texto); }
+.menu-salvar + .menu-ajustes { margin-top: 6px; }
+.lista-copias { list-style: none; padding: 0; margin: 0; }
+.lista-copias li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--borda); }
+.lista-copias li:first-child { border-top: 0; }

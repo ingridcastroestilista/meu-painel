@@ -2,6 +2,7 @@
 import * as R from './regras.js';
 import * as S from './store.js';
 import * as N from './nuvem.js';
+import * as C from './copias.js';
 import * as E from './estudio.js';
 import { MOLDES } from './moldes.js';
 
@@ -173,7 +174,7 @@ function telaHoje() {
     <p class="frase">${esc(s.ajustes.frase)}</p>
   </header>
   <form class="anotar" data-form="anotar"><input name="texto" placeholder="Colocar na Caixa do Depois…" autocomplete="off" aria-label="Anotar uma tarefa"><button class="btn" type="submit">Anotar</button></form>
-  <div class="hoje-acoes"><button class="comecar" data-acao="comecar">✦ Começar pequeno</button></div>
+  <div class="hoje-acoes"><button class="comecar" data-acao="comecar">✦ Começar pequeno</button><button class="comecar so-celular" data-acao="salvarAgora">Salvar</button></div>
   <div class="hoje-grade ${s.ajustes.hojeCalendario === false ? 'sem-lado' : ''}"><div class="hoje-principal">
 
   ${fimDoDia ? `<div class="cartao aviso-gentil" style="margin-bottom:18px"><b>Ficou coisa para amanhã? Tudo bem.</b>
@@ -190,6 +191,7 @@ function telaHoje() {
   ${linhas.length || proxSemana ? `<div class="linhas-hoje">${linhas.join('')}${proxSemana}</div>` : ''}
 
   <footer class="rodape-hoje">
+    <span id="estado-salvo">${textoSalvo()}</span>
     ${vit ? `<span class="vitorias">Hoje você fez ${vit} ${vit === 1 ? 'coisa' : 'coisas'}</span>` : ''}
     ${N.configurada() && !N.conectada() ? '<span><a href="#/ajustes">Entrar para sincronizar com o celular</a></span>' : ''}
     ${caixa ? `<span>${caixa} na Caixa · <a href="#/classificar">Classificar</a></span>` : ''}
@@ -1444,6 +1446,50 @@ const LISTAS_EDITAVEIS = [
   ['gruposLinks', 'Grupos de links'], ['temasTrechos', 'Temas dos trechos'], ['generos', 'Gêneros de livro'], ['objetivos', 'Objetivos de leitura'],
   ['formatosLivro', 'Formatos de livro'], ['situacoesLivro', 'Situações dos livros', 'Só os nomes podem mudar.', true],
 ];
+// Situação do salvamento, no rodapé do Hoje (atualiza sozinha).
+function textoSalvo() {
+  if (S.salvouComErro()) return '<b style="color:var(--urgente)">⚠ A última mudança não foi salva neste aparelho.</b> <button class="link-acao" data-acao="sincronizarAgora">Tentar de novo</button>';
+  if (!N.configurada() || !N.conectada()) return '✓ Salvo neste aparelho';
+  const e = N.estado;
+  const hora = e.ultima ? new Date(e.ultima).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+  if (e.situacao === 'ok') return `✓ Salvo e sincronizado às ${hora} · <button class="link-acao" data-acao="sincronizarAgora">Sincronizar agora</button>`;
+  if (e.situacao === 'sincronizando') return 'Sincronizando…';
+  if (e.situacao === 'sem-internet') return '✓ Salvo neste aparelho · vai para a nuvem quando a internet voltar';
+  if (e.situacao === 'erro') return `<span style="color:var(--urgente)">Salvo neste aparelho, mas não sincronizou.</span> <button class="link-acao" data-acao="sincronizarAgora">Tentar de novo</button>`;
+  return '✓ Salvo neste aparelho · <button class="link-acao" data-acao="sincronizarAgora">Sincronizar agora</button>';
+}
+function atualizarSalvo() { const el = document.getElementById('estado-salvo'); if (el) el.innerHTML = textoSalvo(); }
+
+// Lista das cópias diárias (Ajustes)
+let todasCopias = false;
+async function preencherCopias() {
+  const alvo = document.getElementById('lista-copias');
+  if (!alvo) return;
+  const lista = await C.listar();
+  const el = document.getElementById('lista-copias');
+  if (!el) return;
+  if (!lista.length) { el.innerHTML = 'Ainda não tem cópias. A primeira é feita hoje.'; return; }
+  const d = hoje();
+  const nomeDia = (dia) => dia === d ? 'Hoje' : dia === R.somaDias(d, -1) ? 'Ontem' : new Date(`${dia}T12:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+  const horaDe = (x) => (x ? new Date(x).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
+  const mostrar = todasCopias ? lista : lista.slice(0, 8);
+  el.classList.remove('muted');
+  el.innerHTML = `<ul class="lista-copias">${mostrar.map((c) => `<li><span>${c.antes ? `<b>Como estava antes de voltar</b> · ${esc(horaDe(c.salvoEm))}` : `<b>${esc(nomeDia(c.dia))}</b> · ${esc(c.aparelho)}${c.salvoEm ? ` · até ${esc(horaDe(c.salvoEm))}` : ''}`}</span>
+    <button class="btn btn-2 btn-pequeno" data-acao="voltarCopia" data-id="${esc(c.id)}" data-nome="${esc(c.antes ? 'como estava antes de voltar' : `${nomeDia(c.dia).toLowerCase()} (${c.aparelho})`)}">${c.antes ? 'Desfazer a volta' : 'Voltar para esta'}</button></li>`).join('')}</ul>
+    ${lista.length > mostrar.length ? `<button class="link-acao" data-acao="todasCopias">Ver todas (${lista.length})</button>` : ''}`;
+}
+async function salvarAgora() {
+  aviso('Salvando…');
+  const ok = await S.salvar();
+  if (N.configurada() && N.conectada()) await N.sincronizar();
+  const r = await C.guardarCopiaDoDia(S.get(), { forcar: true });
+  atualizarSalvo();
+  const hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (!ok || !r.aqui) aviso('Não consegui salvar neste aparelho. Tente de novo.');
+  else if (N.conectada() && (N.estado.situacao !== 'ok' || r.nuvem === false)) aviso(`Salvo neste aparelho às ${hora}. A nuvem fica para quando a internet voltar.`);
+  else aviso(`Salvo às ${hora}${N.conectada() ? ', com cópia na nuvem' : ''}`);
+}
+
 // ---------- Sincronizar (Mac e celular) ----------
 function cartaoNuvem() {
   if (!N.configurada()) return '';
@@ -1484,6 +1530,10 @@ function telaAjustes() {
     <div class="linha"><button class="btn" data-acao="salvarCopia">Salvar cópia</button><label class="btn btn-2">Restaurar ou importar<input type="file" accept=".json,application/json" data-restaurar hidden></label>
     <span class="muted" style="font-size:13px">${a.ultimoBackup ? `Última cópia: ${esc(R.ddmm(a.ultimoBackup.slice(0, 10)))}` : 'Nenhuma cópia ainda.'}</span></div>
     ${S.salvouComErro() ? '<p style="color:var(--urgente)">Atenção: o aparelho está sem espaço e a última mudança não foi salva. Tire algumas capas de livro ou salve uma cópia.</p>' : ''}</section>
+
+  <section class="cartao" id="copias"><h2>Cópias de segurança</h2>
+    <p class="muted" style="margin-top:-4px">Todo dia o app guarda sozinho uma cópia de tudo, neste aparelho (14 dias)${N.conectada() ? ' e na nuvem (30 dias)' : ''}. A cópia de cada dia fica como as coisas estavam no fim daquele dia. Se algo sumir, volte para um dia anterior.</p>
+    <div id="lista-copias" class="muted">Procurando as cópias…</div></section>
 
   <section class="cartao"><h2>Frase-âncora</h2><textarea class="campo" data-ajuste="frase" rows="2">${esc(a.frase)}</textarea></section>
 
@@ -1723,7 +1773,20 @@ const acoes = {
     aviso('Feito', { desfazer: true });
     redesenhar();
   },
-  sincronizarAgora() { N.sincronizar(); redesenhar(); },
+  salvarAgora() { salvarAgora(); },
+  todasCopias() { todasCopias = true; preencherCopias(); },
+  async voltarCopia(el) {
+    if (!confirm(`Voltar para ${el.dataset.nome}?\n\nO que foi feito depois disso sai do app. O jeito de agora fica guardado aqui e dá para desfazer.`)) return;
+    try {
+      const dados = await C.abrirCopia(el.dataset.id);
+      if (!dados || !Array.isArray(dados.tarefas)) throw new Error('vazia');
+      if (!el.dataset.id.endsWith(':antes-de-voltar')) await C.guardarAntesDeVoltar(JSON.parse(JSON.stringify(S.get())));
+      S.restaurar(dados);
+      aviso('Pronto, voltou. Se não era isso, use "Desfazer a volta" aqui em Ajustes.');
+      redesenhar();
+    } catch { aviso('Não consegui abrir essa cópia. Tente outra.'); }
+  },
+  sincronizarAgora() { if (S.salvouComErro()) S.salvar(); N.sincronizar(); atualizarSalvo(); if (rota().nome === 'ajustes') redesenhar(); },
   sairNuvem() {
     if (!confirm('Sair da conta neste aparelho? Os dados continuam aqui, mas param de sincronizar.')) return;
     N.sair(); redesenhar();
@@ -2296,6 +2359,7 @@ function colorirCartoes() {
     .forEach((c, i) => c.style.setProperty('--toque', TOQUES[i % TOQUES.length]));
 }
 function depoisDeRender(nome) {
+  if (nome === 'ajustes') preencherCopias();
   colorirCartoes();
   const ajustarTodos = () => $$('textarea.titulo-editor, textarea.cresce').forEach(ajustarAltura);
   ajustarTodos();
@@ -2316,16 +2380,22 @@ setInterval(() => {
   if ((rota().nome === 'hoje' && !ocupada && !janela.open) || mudouDia) redesenhar();
   else atualizarSelo();
 }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) C.guardarCopiaDoDia(S.get()); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { avancarFoco(); desenharFoco(); if (rota().nome === 'hoje' && !janela.open) redesenhar(); } });
 
 // ---------- Início ----------
-S.carregar();
-S.observar((erro) => { if (erro) aviso('Sem espaço para salvar. Veja Ajustes.'); });
+await S.carregar();
+C.aoAbrir(JSON.parse(JSON.stringify(S.get()))); // cópia de hoje, antes de sincronizar
+let nuvemArrumada = false;
+S.observar((erro) => { atualizarSalvo(); if (erro) aviso('Não consegui salvar neste aparelho. Veja Ajustes.'); });
 S.depoisDeSalvar(N.avisarMudanca);
 N.ligar({
   pegar: () => S.get(),
-  aplicar: (d) => { S.aplicarDaNuvem(d); redesenharQuandoLivre(); },
-  mudou: () => { if (rota().nome === 'ajustes') redesenharQuandoLivre(); },
+  aplicar: async (d) => { const ok = S.aplicarDaNuvem(d); redesenharQuandoLivre(); await ok; },
+  salvo: () => S.salvoNoAparelho(),
+  mudou: () => {
+    if (!nuvemArrumada && N.estado.situacao === 'ok') { nuvemArrumada = true; C.arrumarNuvem(S.get()); }
+    atualizarSalvo(); if (rota().nome === 'ajustes') redesenharQuandoLivre(); },
 });
 render();
 N.comecar();
