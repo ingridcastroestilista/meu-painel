@@ -522,3 +522,8 @@ img.sem-imagem { min-height: 60px; }
 .lista-copias { list-style: none; padding: 0; margin: 0; }
 .lista-copias li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--borda); }
 .lista-copias li:first-child { border-top: 0; }
+
+/* Lista de desejos (Patrimônio) */
+.lista-desejos { list-style: none; padding: 0; margin: 6px 0 0; }
+.lista-desejos .desejo { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--borda); flex-wrap: wrap; }
+.lista-desejos .desejo:first-child { border-top: 0; }

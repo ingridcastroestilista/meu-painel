@@ -75,6 +75,7 @@ function inicial() {
     links: [],
     contas: [],
     meses: {},
+    desejos: [],
     metas: [
       { id: uid(), nome: 'Viagem para Itália', alvo: 30000, contaId: '', guardado: {} },
       { id: uid(), nome: 'Móveis da Casa', alvo: 15000, contaId: '', guardado: {} },

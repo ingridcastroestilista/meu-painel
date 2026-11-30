@@ -1394,6 +1394,7 @@ function telaPatrimonio() {
         <div style="margin-top:14px">${grafico(s.contas, s.meses)}</div></section>
       <section class="cartao"><div class="secao-titulo"><h2>Meses</h2><button class="btn-3 btn-pequeno" data-acao="fecharOutroMes">Fechar outro mês</button></div>
         ${ms.length ? `<table class="tabela"><tr><th>Mês</th><th class="num">Total</th><th></th></tr>${[...ms].reverse().map((m) => `<tr><td>${esc(R.nomeMes(m))} ${m.slice(0, 4)}</td><td class="num">${esc(din(R.totalMes(s.contas, s.meses[m])))}</td><td style="text-align:right"><a class="link-acao" href="#/fechar/${m}">Editar</a></td></tr>`).join('')}</table>` : '<p class="vazio">Nenhum mês ainda.</p>'}</section>
+      ${cartaoDesejos(cresc, ult)}
     </div>
     <div>
       <section class="cartao"><div class="secao-titulo"><h2>Metas</h2><button class="btn-3 btn-pequeno" data-acao="novaMeta">+ Meta</button></div>
@@ -1425,6 +1426,50 @@ function janelaConta(id) {
     <div class="botoes">${id ? `<button type="button" class="btn btn-perigo" data-acao="apagarConta" data-id="${id}">Apagar</button>` : ''}<span class="espaco"></span><button type="button" class="btn btn-3" data-acao="fecharJanela">Cancelar</button><button class="btn" type="submit">Salvar</button></div></form>`;
   janela.showModal();
 }
+// ---------- Lista de desejos ----------
+// Coisas que ela tem vontade de comprar: ficam na lista um tempo para ela avaliar antes
+// (preciso mesmo? quanto custa? cabe no que guardo por mês?).
+const PRECISA = { preciso: ['Preciso', 'v'], quero: ['Só quero', ''], sei: ['Ainda não sei', 'r'] };
+function cartaoDesejos(cresc, ult) {
+  const d = hoje();
+  const todos = st().desejos || [];
+  const pensando = todos.filter((x) => !x.situacao || x.situacao === 'pensando').sort((a, b) => (a.criadoEm || '').localeCompare(b.criadoEm || ''));
+  const comprados = todos.filter((x) => x.situacao === 'comprado');
+  const desisti = todos.filter((x) => x.situacao === 'desisti');
+  const total = pensando.reduce((t, x) => t + (Number(x.valor) || 0), 0);
+  const economia = desisti.reduce((t, x) => t + (Number(x.valor) || 0), 0);
+  const guardouMes = cresc && cresc.dif > 0 ? cresc.dif : 0;
+  const item = (x) => {
+    const dias = x.criadoEm ? R.diasEntre(x.criadoEm, d) : 0;
+    const [rot, cor] = PRECISA[x.precisa] || PRECISA.sei;
+    const peso = guardouMes && x.valor ? Math.round((Number(x.valor) / guardouMes) * 100) : null;
+    return `<li class="desejo"><div class="espaco" style="cursor:pointer" data-acao="editarDesejo" data-id="${x.id}">
+      <div class="linha" style="gap:8px"><b>${esc(x.nome)}</b>${x.valor ? `<span class="muted">${esc(din(x.valor))}</span>` : ''}<span class="tag ${cor}">${rot}</span></div>
+      <small class="muted">${dias >= 30 ? 'Já esperou 30 dias. Ainda quer?' : dias === 0 ? 'Entrou hoje na lista' : `Na lista há ${dias} ${dias === 1 ? 'dia' : 'dias'}`}${peso !== null && !st().ajustes.ocultarValores ? ` · ${peso}% do que seu patrimônio cresceu em ${esc(R.nomeMes(ult).toLowerCase())}` : ''}</small>
+      ${x.motivo ? `<small style="display:block">${esc(x.motivo)}</small>` : ''}</div>
+      <div class="linha" style="gap:6px">${x.link ? `<a class="btn-3 btn-pequeno" href="${esc(x.link)}" target="_blank" rel="noopener">Ver</a>` : ''}<button class="btn btn-2 btn-pequeno" data-acao="desejoDecidir" data-id="${x.id}" data-sit="comprado">Comprei</button><button class="btn-3 btn-pequeno" data-acao="desejoDecidir" data-id="${x.id}" data-sit="desisti">Desisti</button></div></li>`;
+  };
+  const decididos = [...comprados, ...desisti].sort((a, b) => (b.decididoEm || '').localeCompare(a.decididoEm || ''));
+  return `<section class="cartao"><div class="secao-titulo"><h2>Lista de desejos</h2><button class="btn-3 btn-pequeno" data-acao="novoDesejo">+ Desejo</button></div>
+    <p class="muted" style="margin-top:-4px;font-size:13px">Antes de comprar, deixe aqui uns dias. Se depois de um tempo ainda fizer sentido e couber no orçamento, aí compra.</p>
+    ${pensando.length ? `<ul class="lista-desejos">${pensando.map(item).join('')}</ul>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">Tudo da lista: <b>${esc(din(total))}</b>${guardouMes && !st().ajustes.ocultarValores ? ` · em ${esc(R.nomeMes(ult).toLowerCase())} seu patrimônio cresceu ${esc(din(guardouMes))}` : ''}</p>` : '<p class="vazio">Nada na lista agora.</p>'}
+    ${desisti.length ? `<p style="font-size:13px;margin:10px 0 0">Você desistiu de ${desisti.length} ${desisti.length === 1 ? 'coisa' : 'coisas'}${economia ? ` e deixou de gastar <b>${esc(din(economia))}</b>` : ''}.</p>` : ''}
+    ${decididos.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:13px">Já decididos (${decididos.length})</summary>
+      <ul class="lista-desejos">${decididos.map((x) => `<li class="desejo"><span class="espaco">${esc(x.nome)}${x.valor ? ` <span class="muted">${esc(din(x.valor))}</span>` : ''}<small class="muted" style="display:block">${x.situacao === 'comprado' ? 'Comprei' : 'Desisti'}${x.decididoEm ? ` em ${esc(R.ddmm(x.decididoEm))}` : ''}</small></span><button class="btn-3 btn-pequeno" data-acao="desejoDecidir" data-id="${x.id}" data-sit="pensando">Voltar para a lista</button></li>`).join('')}</ul></details>` : ''}</section>`;
+}
+function janelaDesejo(id) {
+  const x = id ? st().desejos.find((y) => y.id === id) : { nome: '', valor: '', link: '', motivo: '', precisa: 'sei' };
+  janela.innerHTML = `<form class="janela" data-form="desejo" data-id="${id || ''}" method="dialog"><h2>${id ? 'Desejo' : 'Novo desejo'}</h2>
+    <label>O que você quer comprar?<input class="campo" name="nome" value="${esc(x.nome)}" required placeholder="Ex.: Cadeira de escritório"></label>
+    <div class="duas" style="gap:8px"><label>Quanto custa (R$)<input class="campo" name="valor" inputmode="decimal" value="${esc(x.valor ?? '')}" placeholder="0,00"></label>
+    <label>Preciso mesmo?<select class="campo" name="precisa">${Object.entries(PRECISA).map(([k, [rot]]) => `<option value="${k}" ${x.precisa === k ? 'selected' : ''}>${rot}</option>`).join('')}</select></label></div>
+    <label>Por que eu quero? (opcional)<textarea class="campo" name="motivo" rows="2" placeholder="Para que vou usar, o que resolve…">${esc(x.motivo || '')}</textarea></label>
+    <label>Link (opcional)<input class="campo" name="link" type="url" value="${esc(x.link || '')}" placeholder="https://…"></label>
+    <div class="botoes">${id ? `<button type="button" class="btn btn-perigo" data-acao="apagarDesejo" data-id="${id}">Apagar</button>` : ''}<span class="espaco"></span><button type="button" class="btn btn-3" data-acao="fecharJanela">Cancelar</button><button class="btn" type="submit">Salvar</button></div></form>`;
+  janela.showModal();
+}
+
 function janelaMeta(id) {
   const m = id ? st().metas.find((x) => x.id === id) : { nome: '', alvo: '', contaId: '' };
   janela.innerHTML = `<form class="janela" data-form="meta" data-id="${id || ''}" method="dialog"><h2>${id ? 'Meta' : 'Nova meta'}</h2>
@@ -2083,6 +2128,15 @@ const acoes = {
     janela.close(); aviso('Conta apagada', { desfazer: true }); redesenhar();
   },
   novaMeta() { janelaMeta(''); },
+  novoDesejo() { janelaDesejo(''); },
+  editarDesejo(el) { janelaDesejo(el.dataset.id); },
+  apagarDesejo(el) { S.mudar((s) => { s.desejos = s.desejos.filter((x) => x.id !== el.dataset.id); }, { desfazivel: true }); janela.close(); aviso('Desejo apagado', { desfazer: true }); redesenhar(); },
+  desejoDecidir(el) {
+    const sit = el.dataset.sit;
+    S.mudar((s) => { const x = s.desejos.find((y) => y.id === el.dataset.id); if (x) { x.situacao = sit; x.decididoEm = sit === 'pensando' ? '' : hoje(); } }, { desfazivel: true });
+    aviso(sit === 'comprado' ? 'Marcado como comprado' : sit === 'desisti' ? 'Boa! Dinheiro que ficou com você.' : 'Voltou para a lista', { desfazer: true });
+    redesenhar();
+  },
   editarMeta(el) { janelaMeta(el.dataset.id); },
   apagarMeta(el) { S.mudar((s) => { s.metas = s.metas.filter((x) => x.id !== el.dataset.id); }, { desfazivel: true }); janela.close(); aviso('Meta apagada', { desfazer: true }); redesenhar(); },
   fecharOutroMes() {
@@ -2185,6 +2239,13 @@ document.addEventListener('submit', (e) => {
     const dados = { nome: String(fd.get('nome')).trim(), tipo: fd.get('tipo') };
     S.mudar((s) => { const id = f.dataset.id; if (id) Object.assign(s.contas.find((x) => x.id === id), dados); else s.contas.push({ id: S.uid(), ...dados }); });
     janela.close(); redesenhar();
+  }
+  if (tipo === 'desejo') {
+    const link = String(fd.get('link') || '').trim();
+    const dados = { nome: String(fd.get('nome')).trim(), valor: fd.get('valor') ? R.numeroDigitado(fd.get('valor')) : '', precisa: fd.get('precisa'), motivo: String(fd.get('motivo') || '').trim(), link: /^https?:\/\//.test(link) ? link : '' };
+    S.mudar((s) => { s.desejos = s.desejos || []; const id = f.dataset.id; if (id) Object.assign(s.desejos.find((x) => x.id === id), dados); else s.desejos.push({ id: S.uid(), criadoEm: hoje(), situacao: 'pensando', ...dados }); });
+    janela.close(); redesenhar();
+    return;
   }
   if (tipo === 'meta') {
     const dados = { nome: String(fd.get('nome')).trim(), alvo: R.numeroDigitado(fd.get('alvo')), contaId: fd.get('contaId') };
