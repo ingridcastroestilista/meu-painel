@@ -174,7 +174,7 @@ function telaHoje() {
     <p class="frase">${esc(s.ajustes.frase)}</p>
   </header>
   <form class="anotar" data-form="anotar"><input name="texto" placeholder="Colocar na Caixa do Depois…" autocomplete="off" aria-label="Anotar uma tarefa"><button class="btn" type="submit">Anotar</button></form>
-  <div class="hoje-acoes"><button class="comecar" data-acao="comecar">✦ Começar pequeno</button><button class="comecar so-celular" data-acao="salvarAgora">Salvar</button></div>
+  <div class="hoje-acoes"><button class="comecar" data-acao="comecar">✦ Começar pequeno</button><button class="comecar" data-acao="pomodoroLivre">⏱ Pomodoro</button><button class="comecar so-celular" data-acao="salvarAgora">Salvar</button></div>
   <div class="hoje-grade ${s.ajustes.hojeCalendario === false ? 'sem-lado' : ''}"><div class="hoje-principal">
 
   ${fimDoDia ? `<div class="cartao aviso-gentil" style="margin-bottom:18px"><b>Ficou coisa para amanhã? Tudo bem.</b>
@@ -1872,6 +1872,14 @@ const acoes = {
   outraOpcao() { opcaoIdx++; mostrarOpcao(); },
   comecarFoco() { const o = opcoes[opcaoIdx % opcoes.length]; janela.close(); iniciarFoco(o.texto, o.tarefaId); },
   focoPomodoro() { iniciarPomodoro(); },
+  pomodoroLivre() {
+    janela.innerHTML = `<form class="janela" data-form="pomodoro"><h2>Pomodoro</h2>
+      <div class="campos"><label>No que você vai focar? (opcional)<input class="campo" name="texto" placeholder="Ex.: escrever o roteiro" autocomplete="off"></label>
+      <label>Minutos<input class="campo" type="number" name="minutos" min="1" max="180" value="${pomo().foco}" style="width:90px"></label></div>
+      <div class="botoes"><button class="btn-3" type="button" data-acao="fecharJanela">Cancelar</button><button class="btn" type="submit">Começar</button></div></form>`;
+    if (!janela.open) janela.showModal();
+    setTimeout(() => { const i = janela.querySelector('[name=texto]'); if (i) i.focus(); }, 30);
+  },
   focoContinuar() { S.mudar((s) => { s.foco = { ...s.foco, modo: 'livre', acabou: false }; }); desenharFoco(); },
   focoConclui() {
     const f = st().foco;
@@ -2112,6 +2120,14 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const tipo = f.dataset.form;
   const fd = new FormData(f);
+  if (tipo === 'pomodoro') {
+    const texto = String(fd.get('texto') || '').trim() || 'Tempo de foco';
+    const min = Math.min(180, Math.max(1, Number(fd.get('minutos')) || pomo().foco));
+    janela.close();
+    S.mudar((s) => { s.foco = { texto, tarefaId: '', modo: 'foco', inicio: Date.now(), fim: Date.now() + min * 60000, ciclo: 1, mini: false, acabou: false }; logar('inicios'); });
+    desenharFoco();
+    return;
+  }
   if (tipo === 'anotar') {
     const texto = String(fd.get('texto') || '').trim();
     if (!texto) return;
@@ -2386,7 +2402,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { av
 // ---------- Início ----------
 await S.carregar();
 C.aoAbrir(JSON.parse(JSON.stringify(S.get()))); // cópia de hoje, antes de sincronizar
-let nuvemArrumada = false;
+// Cópia de hoje para a nuvem: uns segundos depois de abrir (mesmo se a sincronização falhar).
+setTimeout(() => C.arrumarNuvem(S.get()), 15000);
 S.observar((erro) => { atualizarSalvo(); if (erro) aviso('Não consegui salvar neste aparelho. Veja Ajustes.'); });
 S.depoisDeSalvar(N.avisarMudanca);
 N.ligar({
@@ -2394,7 +2411,6 @@ N.ligar({
   aplicar: async (d) => { const ok = S.aplicarDaNuvem(d); redesenharQuandoLivre(); await ok; },
   salvo: () => S.salvoNoAparelho(),
   mudou: () => {
-    if (!nuvemArrumada && N.estado.situacao === 'ok') { nuvemArrumada = true; C.arrumarNuvem(S.get()); }
     atualizarSalvo(); if (rota().nome === 'ajustes') redesenharQuandoLivre(); },
 });
 render();

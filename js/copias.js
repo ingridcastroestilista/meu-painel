@@ -63,32 +63,35 @@ async function descompactar(blob, arquivo) {
 }
 
 // ---------- Guardar a cópia do dia ----------
-let ultimoTexto = '';
+let ultimoAqui = '';   // o que já está na cópia de hoje deste aparelho
+let ultimoNuvem = '';  // o que já foi para a nuvem hoje
 let ultimaVez = 0;
 let enviando = Promise.resolve();
 // dados: o estado do app. forcar: no botão Salvar (ignora o intervalo de 30 min).
 export async function guardarCopiaDoDia(dados, { forcar = false } = {}) {
   const texto = JSON.stringify(dados);
-  if (!forcar && Date.now() - ultimaVez < 30 * 60 * 1000 && ultimoTexto) return { aqui: true, nuvem: null };
+  if (!forcar && Date.now() - ultimaVez < 30 * 60 * 1000) return { aqui: true, nuvem: null };
   const dia = diaDe();
-  const salvoEm = new Date().toISOString();
-  let aqui = false;
-  if (texto === ultimoTexto) aqui = true;
-  else {
-    try { await gravarAqui(dia, { dia, salvoEm, dados: JSON.parse(texto) }); aqui = true; } catch { aqui = false; }
+  let aqui = texto === ultimoAqui;
+  if (!aqui) {
+    try { await gravarAqui(dia, { dia, salvoEm: new Date().toISOString(), dados: JSON.parse(texto) }); aqui = true; ultimoAqui = texto; } catch { aqui = false; }
   }
   let nuvem = null;
-  if (N.configurada() && N.conectada() && texto !== ultimoTexto) {
-    enviando = enviando.then(async () => {
-      try {
-        const { blob, ext, tipo } = await compactar(texto);
-        await N.enviarCopia(`${aparelho().pasta}/${dia}.${ext}`, blob, tipo);
-        return true;
-      } catch { return false; }
-    });
-    nuvem = await enviando;
-  } else if (texto === ultimoTexto) nuvem = true;
-  if (aqui && nuvem !== false) { ultimoTexto = texto; ultimaVez = Date.now(); }
+  if (N.configurada() && N.conectada()) {
+    if (texto === ultimoNuvem) nuvem = true;
+    else {
+      enviando = enviando.then(async () => {
+        try {
+          const { blob, ext, tipo } = await compactar(texto);
+          await N.enviarCopia(`${aparelho().pasta}/${dia}.${ext}`, blob, tipo);
+          return true;
+        } catch { return false; }
+      });
+      nuvem = await enviando;
+      if (nuvem) ultimoNuvem = texto;
+    }
+  }
+  if (aqui && nuvem !== false) ultimaVez = Date.now();
   return { aqui, nuvem };
 }
 
@@ -97,7 +100,7 @@ export async function aoAbrir(dados) {
   const dia = diaDe();
   try {
     const ja = await lerAqui(dia);
-    if (ja) { ultimoTexto = JSON.stringify(ja.dados); ultimaVez = Date.now(); }
+    if (ja) ultimoAqui = JSON.stringify(ja.dados);
     else await gravarAqui(dia, { dia, salvoEm: new Date().toISOString(), dados });
     const limite = diasAtras(DIAS_AQUI);
     for (const k of await chavesAqui()) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k < limite) await apagarAqui(k);
