@@ -108,15 +108,36 @@ export async function sincronizar() {
   estado.situacao = 'sincronizando';
   try {
     const tk = await token();
-    const linhas = await pedir('/rest/v1/painel?select=dados,versao', { token: tk });
-    const nuvem = linhas && linhas[0];
+    // Economia de internet: primeiro pergunta só o número da versão da nuvem (poucos bytes).
+    // Os dados inteiros (com as capas, uns 3 MB) só descem quando o outro aparelho mudou alguma coisa.
+    const versoes = await pedir('/rest/v1/painel?select=versao', { token: tk });
+    const vNuvem = versoes && versoes[0] ? versoes[0].versao : null;
     const local = ganchos.pegar();
     const fotoLocal = JSON.stringify(local);
     const base = await lerBase();
-    if (!nuvem) {
+    // Grava na nuvem só se ela ainda estiver na versão v; devolve só o número da versão (não os dados).
+    const gravarNuvem = async (dados, v) => {
+      const r = await pedir(`/rest/v1/painel?versao=eq.${v}&select=versao`, {
+        metodo: 'PATCH', token: tk, corpo: { dados, versao: v + 1, atualizado_em: new Date().toISOString() },
+        extra: { Prefer: 'return=representation' },
+      });
+      return !!(r && r.length);
+    };
+    if (vNuvem === null) {
       await pedir('/rest/v1/painel', { metodo: 'POST', token: tk, corpo: { dados: local, versao: 1 }, extra: { Prefer: 'return=minimal' } });
       if (await ganchos.salvo()) await gravarBase(local, 1);
+    } else if (base && base.versao === vNuvem) {
+      // A nuvem não mudou desde a última vez: só manda o que mudou aqui (se mudou).
+      if (fotoLocal !== JSON.stringify(base.dados)) {
+        const foto = JSON.parse(fotoLocal); // foto fixa: se ela mexer durante o envio, a mudança vai na próxima vez
+        const guardou = await ganchos.salvo();
+        if (!(await gravarNuvem(foto, vNuvem))) { deNovo = true; return; } // o outro aparelho gravou antes: junta de novo
+        if (guardou) await gravarBase(foto, vNuvem + 1);
+      }
     } else {
+      const linhas = await pedir('/rest/v1/painel?select=dados,versao', { token: tk });
+      const nuvem = linhas && linhas[0];
+      if (!nuvem) { deNovo = true; return; }
       let resultado;
       if (!base) {
         // Primeira vez neste aparelho: guarda como estava antes, por segurança.
@@ -128,16 +149,12 @@ export async function sincronizar() {
       // Se ela mexeu em algo enquanto a internet respondia, começa de novo para não perder.
       if (JSON.stringify(ganchos.pegar()) !== fotoLocal) { deNovo = true; return; }
       if (!igual(resultado, local)) await ganchos.aplicar(resultado);
-      const final = ganchos.pegar();
+      const final = JSON.parse(JSON.stringify(ganchos.pegar()));
       // Só marca "combinado com a nuvem" se o aparelho guardou mesmo estes dados.
       // (Se não guardou e o app fechar, ao abrir a cópia velha não pode parecer mudança nova e apagar o que está na nuvem.)
       const guardou = await ganchos.salvo();
       if (!igual(final, nuvem.dados)) {
-        const r = await pedir(`/rest/v1/painel?versao=eq.${nuvem.versao}`, {
-          metodo: 'PATCH', token: tk, corpo: { dados: final, versao: nuvem.versao + 1, atualizado_em: new Date().toISOString() },
-          extra: { Prefer: 'return=representation' },
-        });
-        if (!r || !r.length) { deNovo = true; return; } // o outro aparelho gravou antes: junta de novo
+        if (!(await gravarNuvem(final, nuvem.versao))) { deNovo = true; return; }
         if (guardou) await gravarBase(final, nuvem.versao + 1);
       } else if (guardou) await gravarBase(final, nuvem.versao);
     }
