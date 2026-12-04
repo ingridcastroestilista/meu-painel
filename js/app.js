@@ -3,8 +3,6 @@ import * as R from './regras.js';
 import * as S from './store.js';
 import * as N from './nuvem.js';
 import * as C from './copias.js';
-import * as E from './estudio.js';
-import { MOLDES } from './moldes.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -63,7 +61,7 @@ function logar(campo, n = 1) {
 const rotas = {
   hoje: telaHoje, tarefas: telaTarefas, classificar: telaClassificar,
   projetos: telaProjetos, projeto: telaProjeto,
-  roteiros: telaRoteiros, aula: telaAula, post: telaPost, estudio: telaEstudio,
+  roteiros: telaRoteiros, aula: telaAula, post: telaPost, estudio: (id) => { location.replace(`#/post/${id}`); return ''; },
   leituras: telaLeituras, livro: telaLivro,
   links: telaLinks, patrimonio: telaPatrimonio, fechar: telaFechar,
   ajustes: telaAjustes, mais: telaMais,
@@ -773,7 +771,6 @@ function telaPost(id) {
   const opc = (lista, sel, vazio = '—') => `<option value="">${vazio}</option>${lista.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}`;
   const series = [...new Set(st().posts.map((x) => x.serie).filter(Boolean))];
   return `<div class="editor-topo"><a class="btn-3" href="#/roteiros/posts">← Posts</a><span class="espaco"></span>
-    <a class="btn btn-pequeno" href="#/estudio/${p.id}">✦ ${p.estudio ? 'Continuar no Estúdio' : 'Criar no Estúdio'}</a>
     <button class="btn btn-2 btn-pequeno" data-acao="copiarTexto">Copiar texto</button><button class="btn btn-2 btn-pequeno" data-acao="imprimir">Imprimir / PDF</button><button class="btn btn-2 btn-pequeno" data-acao="duplicar" data-tipo="post" data-id="${p.id}">Duplicar</button><button class="btn btn-perigo btn-pequeno" data-acao="apagarRoteiro" data-tipo="post" data-id="${p.id}">Apagar</button></div>
   <textarea class="titulo-editor" rows="1" data-campo-post="titulo" placeholder="Título do post">${esc(p.titulo)}</textarea>
   <div class="campos">
@@ -788,178 +785,20 @@ function telaPost(id) {
   </div>
   ${ferramentas}
   <div class="editor" contenteditable="true" data-editor="post" data-id="${p.id}">${p.texto || ''}</div>
-  ${p.situacao !== 'postado' && (p.estudio || textoPuro(p.texto).trim()) ? checagemPost(p) : ''}`;
+  ${caixaImagens(p)}`;
 }
-function checagemPost(p) {
-  const e = E.estudioDe(p);
-  const n = E.CHECAGEM.filter((c) => e.check[c.id]).length;
-  return `<section class="cartao checagem-post nao-imprimir"><div class="secao-titulo"><h2>Antes de gravar</h2><small class="muted">${n} de ${E.CHECAGEM.length}</small></div>
-    <ul class="checagem">${E.CHECAGEM.map((c) => `<li><button class="check ${e.check[c.id] ? 'feito' : ''}" data-acao="postCheck" data-id="${c.id}" aria-label="Marcar"></button><span>${esc(c.texto)}</span></li>`).join('')}</ul></section>`;
-}
-
-// ---------- Estúdio de Roteiro ----------
-// Um passo por vez: a ideia, a gravação, as referências, o começo, o meio, o final e a edição.
-let buscaMolde = '';
-let verMoldeId = '';
-let verTodosMoldes = false;
-const moldePorId = (id) => MOLDES.find((m) => m.id === id);
-const idsFavoritos = () => (Array.isArray(st().ajustes.moldesFavoritos) ? st().ajustes.moldesFavoritos : E.MOLDES_PADRAO);
-function caixaMolde(m) {
-  if (!m) return '';
-  return `<section class="cartao molde-lado"><h2>Molde</h2><p class="molde-nome"><b>${esc(m.formato)}</b><small>${esc(m.criador)}</small></p>
-    <details><summary>Ver o esqueleto</summary><pre class="molde-texto">${esc(m.molde)}</pre></details></section>`;
-}
-// Miniaturas das imagens do post, para consultar enquanto escreve.
-function caixaImagens(e) {
-  if (!e.imagens.length) return '';
-  return `<section class="cartao"><h2>Suas imagens</h2><div class="imagens-mini">${e.imagens.map((i) => `<figure><img data-img="${esc(i.caminho)}" alt="">${i.nota ? `<figcaption>${esc(i.nota)}</figcaption>` : ''}</figure>`).join('')}</div></section>`;
+// Imagens guardadas no antigo Estúdio de Roteiro: só para ver (o Estúdio saiu em 04/12/2026).
+function caixaImagens(p) {
+  const imagens = (p.estudio && Array.isArray(p.estudio.imagens)) ? p.estudio.imagens : [];
+  if (!imagens.length) return '';
+  setTimeout(preencherImagens, 0);
+  return `<section class="cartao nao-imprimir"><h2>Imagens deste post</h2><div class="imagens-mini">${imagens.map((i) => `<figure><img data-img="${esc(i.caminho)}" alt="">${i.nota ? `<figcaption>${esc(i.nota)}</figcaption>` : ''}</figure>`).join('')}</div></section>`;
 }
 async function preencherImagens() {
   for (const img of $$('img[data-img]:not([src])')) {
     const url = await N.verImagem(img.dataset.img).catch(() => '');
     if (url) img.src = url; else img.classList.add('sem-imagem');
   }
-}
-function cartaoMolde(m, e) {
-  const fav = idsFavoritos().includes(m.id);
-  return `<div class="molde-txt ${e.molde === m.id ? 'sel' : ''} ${verMoldeId === m.id ? 'aberto' : ''}">
-    <button class="molde-txt-topo" data-acao="verMolde" data-id="${verMoldeId === m.id ? '' : m.id}"><b>${esc(m.formato)}</b><small>${esc(m.criador)}</small><i>“${esc(m.gancho)}”</i>${e.molde === m.id ? '<span class="selo">✓ escolhido</span>' : ''}</button>
-    ${verMoldeId === m.id ? `<div class="molde-txt-corpo">${m.conceito ? `<p class="muted"><b>O que ensina:</b> ${esc(m.conceito)}</p>` : ''}<pre class="molde-texto">${esc(m.molde)}</pre>
-      <div class="linha"><button class="btn btn-pequeno" data-acao="estudioMolde" data-id="${e.molde === m.id ? '' : m.id}">${e.molde === m.id ? 'Tirar o molde' : 'Usar este molde'}</button>${m.link ? `<a class="btn-3" href="${esc(m.link)}" target="_blank" rel="noopener">Ver o reel</a>` : ''}
-      <span class="espaco"></span><button class="btn-3" data-acao="estudioFavorito" data-id="${m.id}">${fav ? '★ Tirar dos 10' : '☆ Pôr nos 10'}</button></div></div>` : ''}
-  </div>`;
-}
-function telaEstudio(id) {
-  const p = st().posts.find((x) => x.id === id);
-  if (!p) return '<p class="vazio">Post não encontrado. <a href="#/roteiros/posts">Voltar</a></p>';
-  const e = E.estudioDe(p);
-  const feitos = E.passosFeitos(e);
-  const molde = moldePorId(e.molde);
-  const i = Math.max(0, E.PASSOS.findIndex((x) => x.id === e.passo));
-  const abas = `<div class="abas passos">${E.PASSOS.map((x, n) => `<button class="${x.id === e.passo ? 'sel' : ''} ${feitos[x.id] ? 'feito' : ''}" data-acao="estudioPasso" data-passo="${x.id}"><span class="num">${feitos[x.id] ? '✓' : n + 1}</span>${esc(x.nome)}</button>`).join('')}</div>`;
-  const campo = (nome, valor, ph, extra = '') => `<textarea class="campo cresce estudio-campo" rows="2" data-estudio="${nome}" ${extra} placeholder="${esc(ph)}">${esc(valor)}</textarea>`;
-  const pergunta = (t) => `<p class="pergunta">${t}</p>`;
-  const chips = (nome, opcoes, atual) => `<div class="chips">${opcoes.map((o) => { const v = o.id || o; return `<button class="chip ${atual === v ? 'sel' : ''}" data-acao="estudioEscolha" data-campo="${nome}" data-valor="${esc(v)}">${esc(o.nome || o)}</button>`; }).join('')}</div>`;
-  const anotacao = textoPuro(p.texto).replace(/\s+/g, ' ').trim();
-  const cartaoIdeia = `<section class="cartao"><h2>A ideia</h2><p class="frase-ideia">${esc(p.titulo || 'Sem título')}</p>${anotacao ? `<p class="muted">${esc(anotacao.length > 500 ? `${anotacao.slice(0, 500)}…` : anotacao)}</p>` : ''}</section>`;
-  const lembreteFinal = `<p class="lembrete">Aonde o vídeo quer chegar: <b>${esc(e.final.trim() || '(escreva no passo 1)')}</b></p>`;
-  const fala = E.rotuloFala(e);
-  setTimeout(() => { preencherImagens(); const a = $('.abas.passos .sel'); if (a) a.scrollIntoView({ block: 'nearest', inline: 'center' }); }, 0);
-  let corpo = '';
-  if (e.passo === 'ideia') {
-    corpo = `<div class="grade-2"><section class="cartao"><h2>Para quem e para quê</h2>
-      ${pergunta('Para quem é este vídeo?')}${campo('publico', e.publico, 'Ex.: aluna que está começando a vender vestidos de festa')}
-      ${pergunta('O que a pessoa vai levar?')}${chips('objetivo', E.OBJETIVOS, e.objetivo)}
-      ${pergunta('Qual frase precisa ficar na cabeça dela?')}${campo('final', e.final, 'Ex.: Corpete não se aperta. Se sustenta.', 'rows="3"')}
-      <p class="muted" style="font-size:13px">Pode ser um rascunho. Você volta nela no passo “O final”.</p></section>
-      <div>${cartaoIdeia}<section class="cartao dica"><h2>Por que pensar na frase agora</h2><p class="muted">Quando você sabe aonde quer chegar, o meio fica óbvio e o começo vira a parte mais fácil. É o croqui: ninguém corta o tecido antes de saber qual vestido quer.</p></section></div></div>`;
-  } else if (e.passo === 'gravacao') {
-    const dicas = {
-      camera: 'Você aparece falando. O que aparece além de você (peças, gestos, textos) ajuda quem assiste sem som.',
-      narrado: 'Sua voz por cima de imagens. Pense numa imagem diferente para cada frase: é aí que o visual explica a fala.',
-      semfala: 'Texto na tela e música. Cada tela com uma ideia só, curta, e tempo para ler.',
-      tutorial: 'Mostrando as mãos. Grave de cima, com boa luz, e mostre o resultado logo no começo.',
-      misto: 'Misture você falando com cenas de apoio. Anote no meio o que aparece em cada parte.',
-    };
-    corpo = `<div class="grade-2"><section class="cartao"><h2>Como vai ser gravado</h2>
-      ${pergunta('Qual é o formato?')}${chips('formato', E.FORMATOS, e.formato)}
-      ${pergunta('Quanto tempo, mais ou menos?')}${chips('duracao', E.DURACOES, e.duracao)}
-      ${pergunta('Onde você vai gravar?')}${campo('cenario', e.cenario, 'Ex.: no ateliê, na mesa de corte, com luz da janela')}
-      ${pergunta('O que vai aparecer?')}${campo('mostrar', e.mostrar, 'Ex.: o vestido no manequim, o corpete por dentro, eu')}</section>
-      <div>${e.formato ? `<section class="cartao dica"><h2>${esc(E.formatoDe(e).nome)}</h2><p class="muted">${esc(dicas[e.formato])}</p></section>` : ''}${cartaoIdeia}</div></div>`;
-  } else if (e.passo === 'referencias') {
-    const favs = E.favoritos(MOLDES, idsFavoritos());
-    const todos = E.filtrarMoldes(MOLDES, buscaMolde);
-    corpo = `<section class="cartao zona-imagens" data-zona-imagens><div class="secao-titulo"><h2>Imagens para este post</h2>
-      <label class="btn btn-pequeno">+ Adicionar imagens<input type="file" accept="image/*" multiple data-img-post hidden></label></div>
-      ${N.conectada() ? '' : '<p class="aviso-nuvem">Para guardar imagens, entre na sua conta em Mais → Ajustes.</p>'}
-      ${e.imagens.length ? `<div class="imagens-post">${e.imagens.map((im) => `<figure><img data-img="${esc(im.caminho)}" alt=""><input class="campo" data-img-nota="${im.id}" value="${esc(im.nota || '')}" placeholder="Nota: usar no começo, cena 2…"><button class="apagar-img" data-acao="estudioApagarImg" data-id="${im.id}" aria-label="Apagar imagem">×</button></figure>`).join('')}</div>`
-        : '<p class="vazio">Fotos das peças, tecidos, prints de inspiração, croquis… No Mac, arraste ou cole (⌘V) aqui. No celular, toque em Adicionar.</p>'}</section>
-      <section class="cartao"><div class="secao-titulo"><h2>Moldes</h2>${e.molde ? '' : '<small class="muted">opcional</small>'}</div>
-      <p class="muted" style="margin-top:0">Toque num molde para ver como ele funciona.</p>
-      <div class="moldes-txt">${favs.map((m) => cartaoMolde(m, e)).join('')}</div>
-      <div class="linha" style="margin-top:14px"><button class="btn btn-2" data-acao="verTodosMoldes">${verTodosMoldes ? 'Esconder as outras referências' : `Ver todas as referências (${MOLDES.length})`}</button></div>
-      ${verTodosMoldes ? `<div style="margin-top:14px"><input class="campo" data-busca="moldes" value="${esc(buscaMolde)}" placeholder="Buscar: lista, costura, livro…">
-        <div class="moldes-txt" style="margin-top:10px">${todos.filter((m) => !idsFavoritos().includes(m.id)).map((m) => cartaoMolde(m, e)).join('') || '<p class="vazio">Nenhum molde com essa busca.</p>'}</div></div>` : ''}
-      </section>`;
-  } else if (e.passo === 'gancho') {
-    corpo = `<div class="grade-2"><section class="cartao"><h2>O começo</h2>
-      <p class="muted">Escreva 3 começos para o mesmo final e escolha um.</p>${lembreteFinal}
-      ${e.ganchos.map((g, n) => `<div class="opcao-gancho ${e.gancho === n ? 'sel' : ''}"><button class="bolinha" data-acao="estudioGancho" data-i="${n}" aria-label="Escolher a opção ${n + 1}">${e.gancho === n ? '✓' : n + 1}</button>${campo('ganchos', g, e.formato === 'semfala' ? 'O texto da primeira tela' : 'Uma frase que abre a curiosidade para o final', `data-i="${n}"`)}</div>`).join('')}
-      ${pergunta('O que aparece na primeira cena?')}${campo('cenaGancho', e.cenaGancho, 'Ex.: o vestido pronto girando, e depois o corte para o avesso')}
-      </section>
-      <div><section class="cartao"><h2>Tipos de começo da sua coleção</h2><ul class="tipos-gancho">${E.TIPOS_GANCHO.map((x) => `<li><b>${esc(x.nome)}</b><small>“${esc(x.ex)}” · ${esc(x.quem)}</small></li>`).join('')}</ul></section>
-      ${molde ? `<section class="cartao"><h2>Começo do molde</h2><p><i>“${esc(molde.gancho)}”</i></p><small class="muted">${esc(molde.criador)}</small></section>` : ''}${caixaImagens(e)}</div></div>`;
-  } else if (e.passo === 'meio') {
-    corpo = `<div class="grade-2"><section class="cartao"><h2>O meio</h2>
-      <p class="muted">Só o que leva até a frase final, no máximo 3 partes.</p>${lembreteFinal}
-      ${e.meio.map((m, n) => `<div class="parte-bloco"><span class="parte-num">Parte ${n + 1}</span>
-        <label class="parte"><span>${esc(fala)}</span>${campo('meio', m, n === 0 ? 'A situação, o problema ou a cena' : n === 1 ? 'O que ninguém percebe / a explicação' : 'A prova: um número, um caso, um trecho', `data-i="${n}"`)}</label>
-        <label class="parte"><span>O que aparece na tela</span>${campo('cenas', e.cenas[n] || '', 'Ex.: close na costura, desenho mostrando a força no tecido', `data-i="${n}" rows="1"`)}</label></div>`).join('')}
-      <div class="linha"><button class="btn-3" data-acao="estudioMaisParte">+ Parte</button><button class="btn-3" data-acao="estudioTrecho">❝ Trecho de livro</button></div></section>
-      <div>${caixaMolde(molde)}${caixaImagens(e)}</div></div>`;
-  } else if (e.passo === 'final') {
-    corpo = `<div class="grade-2"><section class="cartao"><h2>O final</h2>
-      ${pergunta('A frase que precisa ficar')}${campo('final', e.final, 'Ex.: Corpete não se aperta. Se sustenta.', 'rows="3"')}
-      ${pergunta('O que aparece no final?')}${campo('cenaFinal', e.cenaFinal, 'Ex.: o vestido na cliente, você olhando para a câmera')}
-      ${pergunta('O que a pessoa deve fazer quando o vídeo acabar?')}${chips('acao', E.ACOES, e.acao)}
-      ${e.acao && e.acao !== 'Só a frase final' ? `${pergunta('Como você vai pedir? (opcional)')}${campo('cta', e.cta, 'Ex.: Guarda para o próximo vestido de festa.')}` : ''}</section>
-      <div>${cartaoIdeia}${caixaImagens(e)}</div></div>`;
-  } else {
-    const montado = E.montarHTML(e, molde, esc);
-    corpo = `<div class="grade-2"><section class="cartao"><h2>Edição e postagem</h2>
-      ${pergunta('O que o visual vai explicar?')}${campo('visuais', e.visuais, 'Animações, ilustrações, setas, textos que mostram o que você está falando. Ex.: desenho do corpete com as barbatanas aparecendo', 'rows="3"')}
-      ${pergunta('Texto da capa')}${campo('capa', e.capa, 'Poucas palavras, que façam querer abrir')}
-      ${pergunta('Música')}${campo('musica', e.musica, 'Ex.: instrumental calma, sem letra')}
-      ${pergunta('Legenda do post')}${campo('legenda', e.legenda, 'O texto que vai embaixo do vídeo', 'rows="4"')}</section>
-      <div><section class="cartao dica"><h2>O visual explica a fala</h2><p class="muted">Para cada frase importante, pergunte: que imagem mostraria isso sem eu precisar falar? Um desenho, um antes e depois, uma seta, um número grande na tela.</p></section>${caixaImagens(e)}</div></div>
-      <section class="cartao montar"><div class="secao-titulo"><h2>Como vai ficar</h2><div class="linha"><button class="btn btn-2" data-acao="estudioClaude">Pedir ao Claude</button><button class="btn" data-acao="estudioMontar" ${montado ? '' : 'disabled'}>Montar roteiro no post</button></div></div>
-      ${montado ? `<div class="previa">${montado}</div>` : '<p class="vazio">Escreva pelo menos a frase final ou o começo.</p>'}
-      <p class="muted" style="font-size:13px;margin:12px 0 0">Montar coloca o roteiro no editor do post${p.texto ? ', acima das suas anotações' : ''}, com a lista de gravação, e a ideia passa para Roteiro. A checagem fica no fim da página do post.</p></section>`;
-  }
-  const ant = E.PASSOS[i - 1];
-  const prox = E.PASSOS[i + 1];
-  return `<div class="editor-topo"><a class="btn-3" href="#/post/${p.id}">← Post</a><span class="espaco"></span><button class="btn btn-2 btn-pequeno" data-acao="estudioClaude">Pedir ao Claude</button></div>
-    <div class="topo" style="margin-bottom:16px"><div><p class="rot-estudio">Estúdio de Roteiro</p><h1>${esc(p.titulo || 'Sem título')}</h1></div></div>
-    ${abas}${corpo}
-    <div class="linha passos-nav">${ant ? `<button class="btn btn-2" data-acao="estudioPasso" data-passo="${ant.id}">← ${esc(ant.nome)}</button>` : ''}<span class="espaco"></span>${prox ? `<button class="btn" data-acao="estudioPasso" data-passo="${prox.id}">${esc(prox.nome)} →</button>` : ''}</div>`;
-}
-function mudarEstudio(fn, re = true, id = rota().args[0]) {
-  S.mudar((s) => { const p = s.posts.find((x) => x.id === id); if (!p) return; p.estudio = E.estudioDe(p); fn(p.estudio, p); });
-  if (re) redesenhar();
-}
-// Imagens do post: diminui (até 1280 px), guarda na nuvem e anota no estúdio.
-function encolherImagem(arquivo, max = 1280) {
-  return new Promise((ok, erro) => {
-    const img = new Image();
-    img.onload = () => {
-      const f = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement('canvas'); c.width = Math.round(img.width * f); c.height = Math.round(img.height * f);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src);
-      c.toBlob((b) => (b ? ok(b) : erro(new Error('imagem'))), 'image/jpeg', 0.82);
-    };
-    img.onerror = () => erro(new Error('Não consegui abrir essa imagem.'));
-    img.src = URL.createObjectURL(arquivo);
-  });
-}
-async function adicionarImagens(arquivos) {
-  const lista = [...(arquivos || [])].filter((f) => f.type.startsWith('image/'));
-  if (!lista.length) return;
-  const postId = rota().args[0];
-  if (!N.conectada()) { aviso('Entre na sua conta (Mais → Ajustes) para guardar imagens.'); return; }
-  aviso(lista.length > 1 ? `Guardando ${lista.length} imagens…` : 'Guardando a imagem…');
-  let ok = 0;
-  for (const arq of lista) {
-    try {
-      const blob = await encolherImagem(arq);
-      const id = S.uid();
-      const caminho = await N.enviarImagem(blob, id);
-      mudarEstudio((e) => { e.imagens.push({ id, caminho, nota: '' }); }, false, postId);
-      ok++;
-    } catch (err) { aviso(err.message || 'Não consegui guardar a imagem.'); }
-  }
-  if (ok) { aviso(ok > 1 ? `${ok} imagens guardadas` : 'Imagem guardada'); if (rota().nome === 'estudio') redesenharQuandoLivre(); }
 }
 
 let salvarEditorTimer;
@@ -1956,52 +1795,7 @@ const acoes = {
       s.tarefas.push({ id: S.uid(), texto, classificada: true, quando: 'data', data: hoje(), categoria: (s.listas.categorias[0] || {}).id || '', criadaEm: S.agora() });
       s.ideia.hojeNao = hoje();
     });
-    location.hash = c.tipo === 'ideia' && c.postId ? `#/estudio/${c.postId}` : c.postId ? `#/post/${c.postId}` : `#/livro/${c.livroId}`;
-  },
-  // Estúdio de Roteiro
-  estudioPasso(el) { verMoldeId = ''; mudarEstudio((e) => { e.passo = el.dataset.passo; }); window.scrollTo(0, 0); },
-  estudioEscolha(el) { const { campo: c, valor: v } = el.dataset; mudarEstudio((e) => { e[c] = e[c] === v ? '' : v; }); },
-  verTodosMoldes() { verTodosMoldes = !verTodosMoldes; verMoldeId = ''; redesenhar(); },
-  estudioFavorito(el) {
-    const id = el.dataset.id;
-    const atual = [...idsFavoritos()];
-    if (atual.includes(id)) atual.splice(atual.indexOf(id), 1);
-    else if (atual.length >= E.MAX_FAVORITOS) { aviso(`Já tem ${E.MAX_FAVORITOS} moldes. Tire um antes de pôr outro.`); return; }
-    else atual.push(id);
-    S.mudar((s) => { s.ajustes.moldesFavoritos = atual; });
-    redesenhar();
-  },
-  estudioApagarImg(el) {
-    const id = el.dataset.id;
-    const p = st().posts.find((x) => x.id === rota().args[0]);
-    const im = E.estudioDe(p).imagens.find((x) => x.id === id);
-    if (!im || !confirm('Apagar esta imagem do post?')) return;
-    mudarEstudio((e) => { e.imagens = e.imagens.filter((x) => x.id !== id); });
-    N.apagarImagem(im.caminho);
-  },
-  verMolde(el) { verMoldeId = el.dataset.id; redesenhar(); if (verMoldeId) window.scrollTo({ top: 0, behavior: 'smooth' }); },
-  estudioMolde(el) { mudarEstudio((e) => { e.molde = el.dataset.id; }); aviso(el.dataset.id ? 'Molde escolhido' : 'Molde tirado'); },
-  estudioMaisParte() { mudarEstudio((e) => { e.meio.push(''); e.cenas.push(''); }); },
-  estudioGancho(el) { mudarEstudio((e) => { e.gancho = Number(el.dataset.i); }); },
-  postCheck(el) { mudarEstudio((e) => { e.check[el.dataset.id] = !e.check[el.dataset.id]; }, false); const y = window.scrollY; render(); window.scrollTo(0, y); },
-  estudioTrecho() { janela._destinoPauta = null; janela._destinoEstudio = true; janelaTrechos(); },
-  estudioClaude() {
-    const p = st().posts.find((x) => x.id === rota().args[0]);
-    const e = E.estudioDe(p);
-    const k = (p.texto || '').indexOf('<hr data-estudio');
-    const anot = textoPuro(k >= 0 ? p.texto.slice(p.texto.indexOf('>', k) + 1) : p.texto).replace(/\s+/g, ' ').trim().slice(0, 800);
-    copiar(E.pedidoClaude(p, e, moldePorId(e.molde), anot), 'Pedido copiado. Cole na conversa com o Claude.');
-  },
-  estudioMontar() {
-    const id = rota().args[0];
-    S.mudar((s) => {
-      const p = s.posts.find((x) => x.id === id);
-      const e = E.estudioDe(p);
-      p.texto = E.juntarTexto(E.montarHTML(e, moldePorId(e.molde), esc), p.texto);
-      if (p.situacao === 'ideia') { p.situacao = 'roteiro'; postMudouSituacao(s, p, 'ideia'); }
-    }, { desfazivel: true });
-    location.hash = `#/post/${id}`;
-    aviso('Roteiro montado no post', { desfazer: true });
+    location.hash = c.postId ? `#/post/${c.postId}` : `#/livro/${c.livroId}`;
   },
   // Roteiros
   novaAula, novoPost,
@@ -2041,16 +1835,11 @@ const acoes = {
     location.hash = el.dataset.tipo === 'aula' ? '#/roteiros/aulas' : '#/roteiros/posts';
     aviso('Roteiro apagado', { desfazer: true });
   },
-  inserirTrecho() { janela._destinoEstudio = false; janela._destinoPauta = null; guardarSelecao(); janelaTrechos(); },
+  inserirTrecho() { janela._destinoPauta = null; guardarSelecao(); janelaTrechos(); },
   usarTrecho(el) {
     const t = janela._trechos[Number(el.dataset.i)];
     const textoTrecho = `“${t.texto}” — ${t.livro}${t.autor ? `, ${t.autor}` : ''}${t.pagina ? ` (p. ${t.pagina})` : ''}`;
     janela.close();
-    if (janela._destinoEstudio) {
-      janela._destinoEstudio = false;
-      mudarEstudio((e) => { const n = e.meio.findIndex((m) => !m.trim()); if (n >= 0) e.meio[n] = textoTrecho; else e.meio.push(textoTrecho); });
-      return;
-    }
     if (janela._destinoPauta) {
       const id = janela._destinoPauta; janela._destinoPauta = null;
       S.mudar((s) => { const e = s.clube.encontros.find((x) => x.id === id); e.pauta = `${e.pauta ? `${e.pauta}\n\n` : ''}${textoTrecho}`; });
@@ -2095,7 +1884,7 @@ const acoes = {
     if (location.hash !== '#/leituras/clube') location.hash = '#/leituras/clube'; else redesenhar();
   },
   verEncontros() { encontrosAbertos = !encontrosAbertos; redesenhar(); },
-  puxarTrecho(el) { janela._destinoEstudio = false; janela._destinoPauta = el.dataset.id; janelaTrechos(); },
+  puxarTrecho(el) { janela._destinoPauta = el.dataset.id; janelaTrechos(); },
   moverProximo(el) {
     S.mudar((s) => { const a = s.clube.proximos; const i = a.indexOf(el.dataset.id); const j = i + Number(el.dataset.d); if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; });
     redesenhar();
@@ -2275,26 +2064,14 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.matches('[data-editor]')) { salvarEditor(el); return; }
-  if (el.dataset.estudio) {
-    ajustarAltura(el);
-    const { estudio: c, i } = el.dataset;
-    mudarEstudio((e) => { if (i !== undefined) e[c][Number(i)] = el.value; else e[c] = el.value; }, false);
-    return;
-  }
   // Escolheu um livro da lista: confirma na hora (sem precisar sair do campo).
   if (el.matches('[data-clube-livro], [data-add-proximo], [data-encontro-livro]') && livroPeloNome(el.value) && (!e.inputType || e.inputType === 'insertReplacementText')) { escolherLivroClube(el); return; }
-  if (el.dataset.imgNota) {
-    const id = el.dataset.imgNota;
-    mudarEstudio((e) => { const im = e.imagens.find((x) => x.id === id); if (im) im.nota = el.value; }, false);
-    return;
-  }
   if (el.matches('textarea.titulo-editor, textarea.cresce')) ajustarAltura(el);
   if (el.matches('[data-busca]')) {
     const v = el.value;
     if (el.dataset.busca === 'roteiros') buscaRot = v;
     if (el.dataset.busca === 'trechos') buscaTrecho = v;
     if (el.dataset.busca === 'links') buscaLink = v;
-    if (el.dataset.busca === 'moldes') buscaMolde = v;
     if (el.dataset.busca === 'livros') buscaLivro = v;
     clearTimeout(el._t); el._t = setTimeout(() => { redesenhar(); const n = $(`[data-busca="${el.dataset.busca}"]`); if (n) { n.focus(); n.setSelectionRange(v.length, v.length); } }, 250);
   }
@@ -2358,8 +2135,6 @@ document.addEventListener('change', (e) => {
     set((s) => { s.clube.encontros.find((x) => x.id === el.dataset.encontro)[c] = c === 'atePagina' ? (el.value === '' ? '' : Number(el.value)) : el.value; }, c === 'data' || c === 'atePagina');
   } else if (el.matches('[data-clube-livro], [data-add-proximo], [data-encontro-livro]')) {
     escolherLivroClube(el);
-  } else if (el.matches('[data-img-post]')) {
-    adicionarImagens(el.files); el.value = '';
   } else if (el.matches('[data-capa]')) {
     trocarCapa(el.dataset.capa, el.files[0]);
   } else if (el.matches('[data-restaurar]')) {
@@ -2395,17 +2170,14 @@ document.addEventListener('change', (e) => {
 document.addEventListener('focusout', (e) => { if (e.target.matches && e.target.matches('input[type="date"]')) setTimeout(redesenharQuandoLivre, 60); });
 // Colar no editor: só texto, sem formatação estranha.
 document.addEventListener('paste', (e) => {
-  const imgs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((f) => f.type.startsWith('image/'));
-  if (imgs.length && rota().nome === 'estudio' && $('[data-zona-imagens]')) { e.preventDefault(); adicionarImagens(imgs); return; }
   if (!e.target.closest('.editor')) return;
   e.preventDefault();
   const texto = (e.clipboardData || window.clipboardData).getData('text/plain');
   document.execCommand('insertText', false, texto);
 });
 // Arrastar imagem para a capa.
-document.addEventListener('dragover', (e) => { if (e.target.closest('.capa, [data-zona-imagens]')) e.preventDefault(); });
+document.addEventListener('dragover', (e) => { if (e.target.closest('.capa')) e.preventDefault(); });
 document.addEventListener('drop', (e) => {
-  if (e.target.closest('[data-zona-imagens]')) { e.preventDefault(); adicionarImagens(e.dataTransfer.files); return; }
   const c = e.target.closest('.capa');
   const id = rota().nome === 'livro' ? rota().args[0] : null;
   if (!c || !id) return;

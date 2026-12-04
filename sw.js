@@ -1,8 +1,8 @@
 // Guarda o app para abrir sem internet.
 // Ao publicar uma versão nova, mude VERSAO para o aparelho baixar os arquivos novos.
-const VERSAO = 'mp-v26';
+const VERSAO = 'mp-v29';
 const ARQUIVOS = [
-  './', 'index.html', 'css/app.css', 'js/app.js', 'js/regras.js', 'js/store.js', 'js/estudio.js', 'js/moldes.js', 'js/juntar.js', 'js/nuvem.js', 'js/banco.js', 'js/copias.js', 'js/nuvem-config.js',
+  './', 'index.html', 'css/app.css', 'js/app.js', 'js/regras.js', 'js/store.js', 'js/juntar.js', 'js/nuvem.js', 'js/banco.js', 'js/copias.js', 'js/nuvem-config.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
